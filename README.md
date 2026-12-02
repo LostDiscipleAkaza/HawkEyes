@@ -166,6 +166,177 @@ URLHAUS_API_KEY=your_urlhaus_api_key_here
 
 ---
 
+## 🧪 Live Testing Examples (Legally Testable Sites)
+
+All examples below use authorized public security sandboxes and demo applications. Never scan private third-party targets without permission.
+
+| Target | Purpose | Command |
+|---|---|---|
+| **OWASP Juice Shop (Demo)** | Redirect/domain, CT logs, shared-host (`herokuapp.com`) & Threat Graph | `python scan.py https://demo.owasp-juice.shop --graph` |
+| **OWASP Juice Shop (Heroku)** | Shared PaaS hosting signal + TLS + WHOIS age | `python scan.py https://juice-shop.herokuapp.com` |
+| **BadSSL (Self-Signed)** | Broken/untrusted TLS certificate inspection | `python scan.py https://self-signed.badssl.com/` |
+| **httpbin.org (Open Redirect)** | Cross-domain unmasking, `?url=` open redirect & HTTPS→HTTP downgrade | `python scan.py "https://httpbin.org/redirect-to?url=http://example.com"` |
+| **Acunetix TestPHP** | Plaintext HTTP + credential keyword detection + WHOIS age | `python scan.py http://testphp.vulnweb.com/login.php` |
+
+> **Local Docker OWASP Juice Shop (`http://localhost:3000`):** HawkEyes blocks loopback and RFC 1918 targets by default via [ssrf_protection.py](ssrf_protection.py). Enable deliberate local lab scans with `HAWKEYES_ALLOW_PRIVATE_IPS=1`.
+
+### Sample Output 1: OWASP Juice Shop (`demo.owasp-juice.shop --graph`)
+
+```text
+python scan.py https://demo.owasp-juice.shop --no-color --no-history --no-vt-wait --graph
+```
+
+```text
+══════════════════════════════════════════════════════════════════════
+ HAWKEYES THREAT INTELLIGENCE REPORT
+══════════════════════════════════════════════════════════════════════
+  Input:  https://demo.owasp-juice.shop
+  Target: https://demo.owasp-juice.shop
+
+RISK SCORE
+──────────────────────────────────────────────────────────────────────
+  ██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  5/100
+  Verdict: No Known Threats
+
+  Key Findings & Red Flags:
+    ● Redirect resolution failed: HTTPSConnectionPool(host='demo.owasp-juice.shop', port=443): Max retries exceeded with url: / (Caused by ResponseError('too many 503 error responses'))
+    ● VirusTotal: 1/93 engines flagged this as malicious (a single hit out of many is often a false positive — worth a second look, not a verdict)
+
+THREAT INTELLIGENCE (FEEDS & BLACKLISTS)
+──────────────────────────────────────────────────────────────────────
+  URLhaus                Clean (not listed)
+  Safe Browsing          Clean (no threat matches)
+  VirusTotal             1 malicious / 0 suspicious
+
+CERTIFICATE TRANSPARENCY & TLS
+──────────────────────────────────────────────────────────────────────
+  TLS Issuer             Sectigo Limited
+  TLS Expires            2027-04-12T23:59:59+00:00 (131 days)
+  Self-signed            No
+  CT Total Certs         15
+  CT First Logged        2019-10-15 (2538 days of history)
+  Discovered Subs        1 subdomains logged in CT
+
+INFRASTRUCTURE & DNS
+──────────────────────────────────────────────────────────────────────
+  Hostname               demo.owasp-juice.shop
+  Registered domain      owasp-juice.shop
+  A                      81.169.145.156
+  AAAA                   2a01:238:20a:202:1156::
+  MX                     5 smtpin.rzone.de.
+  NS                     docks10.rzone.de., shades01.rzone.de.
+══════════════════════════════════════════════════════════════════════
+
+HAWKEYES THREAT RELATIONSHIP GRAPH
+──────────────────────────────────────────────────────────────────────
+[URL] https://demo.owasp-juice.shop
+  ──(HOSTED_UNDER)──>
+  ├─ [DOMAIN] owasp-juice.shop
+  │  ──(DELEGATES_SUBDOMAIN)──>
+  │  ├─ [DOMAIN] demo.owasp-juice.shop
+  │  │  ──(RESOLVES_TO)──>
+  │  │  ├─ [IP] 81.169.145.156
+  │  │  ──(RESOLVES_TO)──>
+  │  │  ├─ [IP] 2a01:238:20a:202:1156::
+  │  │  ──(SECURED_BY)──>
+  │  │  └─ [TLS] TLS: 2027-04-12
+  │  │     ──(ISSUED_BY)──>
+  │  │     └─ [TLS] CA: Sectigo Limited
+  │  ──(MANAGED_BY_NS)──>
+  │  ├─ [DNS] docks10.rzone.de
+  │  ──(MANAGED_BY_NS)──>
+  │  ├─ [DNS] shades01.rzone.de
+  │  ──(ROUTES_MAIL_VIA)──>
+  │  └─ [DNS] smtpin.rzone.de
+  ──(RESOLVES_VIA)──>
+  └─ [REF] demo.owasp-juice.shop
+──────────────────────────────────────────────────────────────────────
+  Entities: 10 | Relationships: 10
+```
+
+*(Scanning `https://juice-shop.herokuapp.com` additionally flags `Hosted on a free/shared hosting platform (herokuapp.com)` for `10/100` alongside `Amazon` TLS and `MarkMonitor Inc.` WHOIS.)*
+
+### Sample Output 2: Open Redirect & HTTPS Downgrade (`httpbin.org`)
+
+```text
+python scan.py "https://httpbin.org/redirect-to?url=http://example.com" --no-color --no-history --no-vt-wait
+```
+
+```text
+══════════════════════════════════════════════════════════════════════
+ HAWKEYES THREAT INTELLIGENCE REPORT
+══════════════════════════════════════════════════════════════════════
+  Input:  https://httpbin.org/redirect-to?url=http://example.com
+  Real destination: http://example.com  (unmasked)
+
+REDIRECT ANALYSIS
+──────────────────────────────────────────────────────────────────────
+  Total Hops             1
+  Cross-domain           Yes
+  Protocol downgrade     Yes (HTTPS -> HTTP)
+  Open redirect          Suspected via '?url='
+
+  Hop Chain:
+  https://httpbin.org/redirect-to?url=http://example.com [Initial URL]
+  └─> http://example.com [HTTP 200 (OK)]
+
+RISK SCORE
+──────────────────────────────────────────────────────────────────────
+  ██████████████████████████████░░░░░░░░░░  76/100
+  Verdict: High Risk
+
+  Key Findings & Red Flags:
+    ● No HTTPS (plaintext HTTP)
+    ● URL redirects 1 time(s) before landing
+    ● Redirects to a different domain than shown (https://httpbin.org/redirect-to?url=http://example.com -> http://example.com)
+    ● Protocol downgrade detected: redirected from HTTPS to insecure plaintext HTTP
+    ● Suspected open redirect parameter 'url' used to bounce traffic
+    ● No valid TLS certificate (failed validation)
+```
+
+### Sample Output 3: Self-Signed TLS & Plaintext Login URLs
+
+```text
+$ python scan.py https://self-signed.badssl.com/ --no-color --no-history --no-vt-wait
+  Score   : 15/100 (Low Risk)
+  Flag    : Self-signed TLS certificate (untrusted authority)
+  TLS     : TLS Error: certificate verification failed: self-signed certificate
+
+$ python scan.py http://testphp.vulnweb.com/login.php --no-color --no-history --no-vt-wait
+  Score   : 16/100 (Low Risk)
+  Flags   : No HTTPS (plaintext HTTP), Contains phishing-style keywords: login
+  WHOIS   : Gandi SAS (Domain age: 6015 days)
+```
+
+---
+
+## 📊 Internal Benchmarking (Accuracy & Detailing)
+
+Evaluate HawkEyes internally across large labeled datasets (**PhreshPhish 2026**, **Kaggle Malicious URLs**, **UCI PhiUSIIL**, and **Kaggle PhishTank**) using multi-core chunked streaming:
+
+```bash
+# Check local dataset status
+python dataset_loader.py --list
+
+# Direct download (UCI PhiUSIIL 54.2 MB CSV & PhreshPhish HF Parquet shards / JSONL sample)
+python dataset_loader.py --download phiusiil
+python dataset_loader.py --download phreshphish-sample
+python dataset_loader.py --download phreshphish --shards 3
+
+# Run internal benchmark with multi-threshold accuracy, ROC-AUC, feature parity & detailing
+python benchmark.py --dataset phiusiil
+python benchmark.py --dataset phreshphish --with-html --limit 25000
+python benchmark.py --dataset kaggle_malicious --limit 100000
+python benchmark.py --dataset phishtank --online-sample 20
+
+# Benchmark any local CSV/TSV/JSONL/ZIP/Parquet file directly
+python benchmark.py --file datasets/my_urls.csv --limit 50000
+```
+
+Benchmark outputs (JSON metrics + `false_negatives` / `false_positives` error-analysis CSVs) are saved under `benchmark_reports/`.
+
+---
+
 ## 🧪 Unit Testing
 
 Run the full automated test suite covering all engines:

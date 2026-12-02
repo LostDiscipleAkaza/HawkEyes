@@ -1,3 +1,4 @@
+
 """
 Stage 5: URL heuristics
 A lightweight rules engine that flags structural red flags in the URL
@@ -36,6 +37,8 @@ TUNNEL_DOMAINS = {
 FREE_HOSTING_DOMAINS = {
     "workers.dev", "pages.dev", "github.io", "herokuapp.com", "vercel.app", "netlify.app",
     "glitch.me", "web.app", "firebaseapp.com", "blogspot.com", "weebly.com",
+    "weeblysite.com", "yolasite.com", "square.site", "webflow.io", "framer.website",
+    "r2.dev", "cf-ipfs.com", "ipfs.io", "dweb.link",
     "000webhostapp.com", "onrender.com", "repl.co", "replit.dev", "duckdns.org",
     "wixsite.com", "mystrikingly.com", "godaddysites.com",
 }
@@ -67,10 +70,16 @@ BRANDS = {
     "flipkart": {"flipkart"},
     "hdfcbank": {"hdfcbank"},
     "icicibank": {"icicibank"},
+    "citibank": {"citibank", "citi"},
+    "chase": {"chase", "jpmorganchase", "jpmorgan"},
+    "wellsfargo": {"wellsfargo"},
+    "bankofamerica": {"bankofamerica", "bofa"},
     "icloud": {"icloud", "apple"},
 }
 
 _HOMOGLYPHS = str.maketrans({"0": "o", "1": "l", "3": "e", "5": "s", "$": "s"})
+_COMMON_NON_SQUAT_WORDS = frozenset({"finance", "finances", "telegraph", "telephone", "phone"})
+_BLOGSPOT_CCTLD_RE = re.compile(r"(?:^|\.)(blogspot\.[a-z]{2,3}(?:\.[a-z]{2})?)$")
 
 
 import tldextract
@@ -97,6 +106,8 @@ def brand_impersonation(parsed: dict):
     # after undoing digit-for-letter swaps like paypa1 -> paypal.
     candidates = {label, *label.split("-")}
     for cand in candidates:
+        if cand in _COMMON_NON_SQUAT_WORDS:
+            continue
         norm = cand.translate(_HOMOGLYPHS)
         for brand in BRANDS:
             if len(brand) < 6 or len(norm) < 5 or cand == brand:
@@ -214,7 +225,8 @@ def _domain(url_str: str) -> str:
     if not url_str:
         return ""
     ext = _tld_extractor(url_str)
-    return (getattr(ext, "top_domain_under_public_suffix", None) or ext.registered_domain or "").lower()
+    top = getattr(ext, "top_domain_under_public_suffix", None)
+    return (top if top is not None else getattr(ext, "registered_domain", "")).lower()
 
 
 def score_heuristics(parsed: dict, redirect: dict = None) -> dict:
@@ -265,6 +277,10 @@ def score_heuristics(parsed: dict, redirect: dict = None) -> dict:
         direct += 30
     else:
         free_host = _matches_domain_set(hostname.lower(), FREE_HOSTING_DOMAINS)
+        if not free_host:
+            m_blog = _BLOGSPOT_CCTLD_RE.search(hostname.lower())
+            if m_blog:
+                free_host = m_blog.group(1)
         if free_host:
             flags.append(f"Hosted on a free/shared hosting platform ({free_host}), often abused for phishing")
             direct += 10

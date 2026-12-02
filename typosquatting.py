@@ -88,6 +88,16 @@ SENSITIVE_MODIFIERS = {
     "wallet", "billing", "recover", "unlock", "alert", "official",
 }
 
+_ALL_OFFICIAL_DOMAINS = frozenset(
+    dom for _, official_set in BRAND_TARGETS.values() for dom in official_set
+)
+
+# Common English dictionary words that accidentally match 1-2 edit/bit distances
+# against target brands (e.g. 'finance' vs 1-bit flip 'binance', 'telegraph' vs 'telegram').
+_COMMON_DICTIONARY_WORDS = frozenset({
+    "finance", "finances", "telegraph", "telephone", "phone", "telegrams",
+})
+
 
 def _levenshtein(s1: str, s2: str) -> int:
     """Computes Levenshtein edit distance between two strings."""
@@ -158,6 +168,24 @@ def detect_typosquatting(domain: str, registered_domain: str = None) -> dict:
 
     # Extract primary label (without TLD)
     main_label = target_label.split(".")[0]
+
+    # Skip completely if registered domain is any known official domain or
+    # primary label is an unrelated common dictionary word
+    is_official_any = reg_dom in _ALL_OFFICIAL_DOMAINS or any(
+        reg_dom.endswith("." + off) for off in _ALL_OFFICIAL_DOMAINS
+    )
+    if is_official_any or main_label in _COMMON_DICTIONARY_WORDS:
+        return {
+            "is_typosquat": False,
+            "matched_brand": None,
+            "official_domain": None,
+            "technique": None,
+            "similarity_score": 0.0,
+            "distance": 0,
+            "description": None,
+            "flags": [],
+            "risk_score": 0,
+        }
 
     flags = []
     risk_score = 0

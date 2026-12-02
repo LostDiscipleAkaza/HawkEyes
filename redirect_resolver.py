@@ -93,7 +93,8 @@ def _domain(url_str: str) -> str:
     if not url_str:
         return ""
     ext = _tld_extractor(url_str)
-    return (getattr(ext, "top_domain_under_public_suffix", None) or ext.registered_domain or "").lower()
+    top = getattr(ext, "top_domain_under_public_suffix", None)
+    return (top if top is not None else getattr(ext, "registered_domain", "")).lower()
 
 
 def _extract_query_redirect(url: str) -> str:

@@ -42,7 +42,9 @@ _tld_extractor = tldextract.TLDExtract(suffix_list_urls=None)
 
 
 def _reg(url: str) -> str:
-    return _tld_extractor(url).registered_domain.lower()
+    ext = _tld_extractor(url)
+    top = getattr(ext, "top_domain_under_public_suffix", None)
+    return (top if top is not None else getattr(ext, "registered_domain", "")).lower()
 
 
 def _label(url: str) -> str:

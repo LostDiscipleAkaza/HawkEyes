@@ -28,7 +28,7 @@ from tls_check import check_tls
 from cert_transparency import check_certificate_transparency
 from whois_lookup import lookup_whois
 from heuristics import score_heuristics
-from content_check import check_content
+from content_check import analyze_html, check_content
 from phishing_detector import analyze_phishing
 from virustotal import check_virustotal
 from urlhaus import check_urlhaus
@@ -161,6 +161,107 @@ def run_pipeline(
 
     scan_output["threat_graph"] = build_threat_graph(scan_output)
     return scan_output
+
+
+def run_offline_pipeline(
+    raw_url: str,
+    html_body: str = "",
+    include_graph: bool = False,
+) -> dict:
+    """
+    Runs HawkEyes' zero-network internal evaluation pipeline on a URL (and
+    optional HTML payload, e.g. from datasets like PhreshPhish).
+
+    Uses the exact production parsing, homoglyph, typosquatting, heuristic,
+    HTML/phishing, and risk-scoring engines without issuing outbound DNS, TLS,
+    WHOIS, CT, HTTP fetch, or threat-feed API requests.
+    """
+    parsed = parse_url(raw_url)
+    hostname = parsed["hostname"]
+    registered_domain = parsed["registered_domain"]
+
+    redirect_result = {
+        "original_url": parsed["original_url"],
+        "final_url": parsed["original_url"],
+        "redirect_chain": [parsed["original_url"]],
+        "redirect_count": 0,
+        "was_redirected": False,
+        "cross_domain": False,
+        "skipped": True,
+        "analysis": {
+            "hops": [],
+            "hop_count": 0,
+            "flags": [],
+            "risk_score": 0,
+        },
+    }
+
+    homoglyph_result = detect_homoglyphs(parsed["original_url"])
+    typosquatting_result = detect_typosquatting(
+        parsed.get("domain") or hostname,
+        registered_domain=registered_domain,
+    )
+    heuristics_result = score_heuristics(parsed, redirect=None)
+
+    if html_body and parsed.get("original_url"):
+        capped_html = html_body[:262144]
+        content_result = analyze_html(capped_html, parsed["original_url"])
+    else:
+        capped_html = ""
+        content_result = {"skipped": True}
+
+    if hostname:
+        phishing_result = analyze_phishing(
+            parsed_url=parsed,
+            content_result=content_result if not content_result.get("skipped") else None,
+            whois_result=None,
+            heuristics_result=heuristics_result,
+            html_body=capped_html,
+        )
+    else:
+        phishing_result = {"is_phishing": False, "flags": []}
+
+    risk = compute_risk_score(
+        heuristics_result=heuristics_result,
+        tls_result=None,
+        whois_result=None,
+        vt_result=None,
+        urlscan_result={"skipped": True},
+        redirect_result=redirect_result,
+        content_result=content_result,
+        dns_result=None,
+        parsed=parsed,
+        urlhaus_result=None,
+        safe_browsing_result=None,
+        phishing_result=phishing_result,
+        typosquatting_result=typosquatting_result,
+        homoglyph_result=homoglyph_result,
+        ct_result=None,
+    )
+
+    output = {
+        "input_url": raw_url,
+        "offline": True,
+        "redirect": redirect_result,
+        "parsed": parsed,
+        "homoglyph": homoglyph_result,
+        "typosquatting": typosquatting_result,
+        "dns": {"skipped": True},
+        "tls": {"skipped": True},
+        "cert_transparency": {"skipped": True},
+        "whois": {"skipped": True},
+        "heuristics": heuristics_result,
+        "content": content_result,
+        "phishing": phishing_result,
+        "virustotal": {"skipped": True},
+        "urlhaus": {"skipped": True},
+        "safe_browsing": {"skipped": True},
+        "urlscan": {"skipped": True},
+        "risk": risk,
+    }
+    if include_graph:
+        output["threat_graph"] = build_threat_graph(output)
+    return output
 
 
 if __name__ == "__main__":

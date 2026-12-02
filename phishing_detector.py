@@ -33,8 +33,32 @@ OBFUSCATION_SIGNATURES = [
 ANTI_ANALYSIS_PATTERNS = [
     (re.compile(r"addEventListener\s*\(\s*['\"]contextmenu['\"]\s*,\s*(?:function|e\s*=>)\s*\{?\s*(?:e\.preventDefault|return false)", re.IGNORECASE), "Disables right-click context menu"),
     (re.compile(r"keyCode\s*===?\s*123|key\s*===?\s*['\"]F12['\"]", re.IGNORECASE), "Blocks F12 developer tools access"),
-    (re.compile(r"keydown.*?ctrlKey.*?shiftKey.*?[IJCijc]", re.IGNORECASE), "Blocks DevTools shortcut (Ctrl+Shift+I/J/C)"),
+    (re.compile(r"keydown[^;\n]{0,120}ctrlKey[^;\n]{0,120}shiftKey[^;\n]{0,80}[IJCijc]", re.IGNORECASE), "Blocks DevTools shortcut (Ctrl+Shift+I/J/C)"),
 ]
+
+_TAG_BLOCK_RE = re.compile(r"<(?:script|style|noscript|svg|template)\b[^>]*>.*?</(?:script|style|noscript|svg|template)>", re.IGNORECASE | re.DOTALL)
+_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_TITLE_HEADING_RE = re.compile(r"<(?:title|h[1-3])\b[^>]*>(.*?)</(?:title|h[1-3])>", re.IGNORECASE | re.DOTALL)
+_SPACE_RE = re.compile(r"\s+")
+
+
+def _extract_heading_and_visible_text(html_str: str) -> tuple[str, str]:
+    """Extracts page title/headings and visible text stripped of scripts, styles, and raw HTML tags."""
+    if not html_str:
+        return "", ""
+    headings = []
+    for m in _TITLE_HEADING_RE.finditer(html_str[:65536]):
+        txt = _HTML_TAG_RE.sub(" ", m.group(1))
+        txt = _SPACE_RE.sub(" ", txt).strip()
+        if txt:
+            headings.append(txt[:160])
+
+    cleaned = _TAG_BLOCK_RE.sub(" ", html_str)
+    cleaned = _COMMENT_RE.sub(" ", cleaned)
+    cleaned = _HTML_TAG_RE.sub(" ", cleaned)
+    cleaned = _SPACE_RE.sub(" ", cleaned).strip()
+    return " ".join(headings), cleaned[:65536]
 
 # Social engineering lures
 URGENCY_LURES = [
@@ -74,6 +98,27 @@ POPULAR_BRANDS = {
 }
 
 
+def _owns_brand(registered_domain: str, domain_label: str, aliases: list[str], brand: str) -> bool:
+    """Returns True if the domain label / registered domain genuinely belongs to the brand."""
+    if not registered_domain and not domain_label:
+        return False
+    if domain_label == brand or registered_domain.startswith(brand + "."):
+        return True
+    for alias in aliases:
+        clean_a = alias.replace(" ", "").lower()
+        if not clean_a or len(clean_a) < 3:
+            if registered_domain == alias.lower():
+                return True
+            continue
+        if (
+            domain_label == clean_a
+            or registered_domain == clean_a
+            or registered_domain.startswith(clean_a + ".")
+        ):
+            return True
+    return False
+
+
 def analyze_phishing(
     parsed_url: dict,
     content_result: dict = None,
@@ -110,7 +155,7 @@ def analyze_phishing(
     # 1. Target brand detection in URL subdomains / paths
     targeted_brand = None
     for brand, aliases in POPULAR_BRANDS.items():
-        if brand in registered_domain:
+        if _owns_brand(registered_domain, domain_label, aliases, brand):
             continue  # Legit brand domain
         for alias in aliases:
             if alias in subdomain or (f"/{alias}" in full_url):
@@ -128,24 +173,30 @@ def analyze_phishing(
 
     # 2. Inspect HTML & JS content
     combined_text = (html_body or "") + " " + (extra_js or "")
+    title_text = ""
     if content_result and isinstance(content_result, dict):
-        title = content_result.get("title", "")
-        if title:
-            combined_text += f" {title}"
+        title_text = content_result.get("title", "") or ""
 
-    if combined_text:
-        # Check brand name in page title/content
-        if not targeted_brand:
+    heading_text, visible_text = _extract_heading_and_visible_text(html_body or "")
+    brand_search_text = f"{title_text} {heading_text}".strip()
+    visible_combined = f"{title_text} {visible_text}".strip()
+
+    if combined_text or title_text:
+        # Check brand impersonation strictly in page title / headings (never raw HTML tags like <meta> or <script src>)
+        if not targeted_brand and brand_search_text:
             for brand, aliases in POPULAR_BRANDS.items():
-                if brand in registered_domain:
+                if _owns_brand(registered_domain, domain_label, aliases, brand):
                     continue
                 for alias in aliases:
-                    if re.search(rf"\b{re.escape(alias)}\b", combined_text, re.IGNORECASE):
+                    # Skip ambiguous single token 'meta' unless paired with explicit context
+                    if alias == "meta" and "meta" not in (title_text.lower() or ""):
+                        continue
+                    if re.search(rf"\b{re.escape(alias)}\b", brand_search_text, re.IGNORECASE):
                         targeted_brand = brand
-                        flags.append(f"Content mentions '{alias}' but site is hosted under '{registered_domain}'")
+                        flags.append(f"Content mentions '{alias}' in title/heading but site is hosted under '{registered_domain}'")
                         indicators.append({
                             "category": "Brand Impersonation",
-                            "detail": f"Content claims to be '{alias}' without domain ownership",
+                            "detail": f"Page title/heading claims to be '{alias}' without domain ownership",
                             "severity": "High",
                         })
                         score += 30
@@ -189,14 +240,24 @@ def analyze_phishing(
         # Check JavaScript Obfuscation signatures
         for pattern, sig_name in OBFUSCATION_SIGNATURES:
             if pattern.search(combined_text):
-                kit_detected = True
+                # Reserve automatic kit_detected (forces >=75 High Risk) for strong
+                # obfuscation paired with phishing context or packers/eval decoders.
+                is_strong_kit = (
+                    has_password
+                    or bool(targeted_brand)
+                    or bool(exfiltration_targets)
+                    or "eval(" in sig_name.lower()
+                    or "packer" in sig_name.lower()
+                )
+                if is_strong_kit:
+                    kit_detected = True
                 flags.append(f"Phishing kit obfuscation detected: {sig_name}")
                 indicators.append({
                     "category": "Evasion / Obfuscation",
                     "detail": sig_name,
-                    "severity": "High",
+                    "severity": "High" if is_strong_kit else "Medium",
                 })
-                score += 30
+                score += 30 if is_strong_kit else 20
 
         # Check Anti-Analysis tricks
         for pattern, trick_name in ANTI_ANALYSIS_PATTERNS:
@@ -209,10 +270,11 @@ def analyze_phishing(
                 })
                 score += 15
 
-        # Check Urgency Lures
+        # Check Urgency Lures in visible page copy (avoids JS/CSS noise)
         matched_lures = []
+        lure_corpus = visible_combined or combined_text
         for lure_pattern in URGENCY_LURES:
-            m = lure_pattern.search(combined_text)
+            m = lure_pattern.search(lure_corpus)
             if m:
                 matched_lures.append(m.group(0))
         if matched_lures:

@@ -52,6 +52,7 @@ from threat_graph import (
 from typosquatting import detect_typosquatting
 from url_parser import parse_url
 from urlhaus import check_urlhaus
+from whois_lookup import lookup_whois
 
 
 class TestHomoglyphDetection(unittest.TestCase):
@@ -662,6 +663,36 @@ class TestOfflinePipelineAndBenchmark(unittest.TestCase):
         finally:
             if os.path.exists(jl_path):
                 os.remove(jl_path)
+
+
+class TestWhoisAndRdapFallback(unittest.TestCase):
+    @patch("requests.get")
+    @patch("whois.whois")
+    def test_whois_timeout_falls_back_to_rdap(self, mock_whois, mock_get):
+        mock_whois.side_effect = TimeoutError("timed out")
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "events": [
+                {"eventAction": "registration", "eventDate": "2017-11-20T10:26:02.0Z"},
+                {"eventAction": "expiration", "eventDate": "2027-11-20T23:59:59.0Z"},
+            ],
+            "entities": [
+                {
+                    "roles": ["registrar"],
+                    "vcardArray": ["vcard", [["fn", {}, "text", "CRONON GmbH"]]],
+                }
+            ],
+            "nameservers": [{"ldhName": "NS1.EXAMPLE.SHOP"}],
+        }
+        mock_get.return_value = mock_resp
+
+        res = lookup_whois("owasp-juice.shop")
+        self.assertEqual(res.get("source"), "rdap")
+        self.assertEqual(res.get("registrar"), "CRONON GmbH")
+        self.assertIsNotNone(res.get("creation_date"))
+        self.assertGreater(res.get("age_days"), 1000)
+        self.assertEqual(res.get("name_servers"), ["ns1.example.shop"])
 
 
 if __name__ == "__main__":

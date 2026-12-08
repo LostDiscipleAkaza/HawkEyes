@@ -99,12 +99,17 @@ def check_certificate_transparency(domain: str, timeout: float = 6.0) -> dict:
     risk_score = 0
 
     try:
-        resp = requests.get(
-            CRT_SH_API,
-            params={"q": f"%.{clean_domain}", "output": "json"},
-            headers=DEFAULT_HEADERS,
-            timeout=timeout,
-        )
+        resp = None
+        for attempt in range(2):
+            resp = requests.get(
+                CRT_SH_API,
+                params={"q": f"%.{clean_domain}", "output": "json"},
+                headers=DEFAULT_HEADERS,
+                timeout=timeout,
+            )
+            if resp.status_code not in (502, 503, 504) or attempt == 1:
+                break
+            time.sleep(0.6)
 
         if resp.status_code != 200:
             return {

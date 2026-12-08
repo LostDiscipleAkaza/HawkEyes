@@ -252,6 +252,23 @@ class TestSafeBrowsing(unittest.TestCase):
             self.assertTrue(res["matched"])
             self.assertIn("SOCIAL_ENGINEERING", res["threat_types"])
 
+            # Verify API key is sent in X-Goog-Api-Key header, never in URL query string
+            call_args = mock_post.call_args
+            called_url = call_args.args[0] if call_args.args else call_args.kwargs.get("url", "")
+            self.assertNotIn("dummy_key", called_url)
+            self.assertEqual(call_args.kwargs["headers"].get("X-Goog-Api-Key"), "dummy_key")
+
+    @patch("requests.post")
+    def test_safe_browsing_exception_never_leaks_key(self, mock_post):
+        import requests as req_lib
+        fake_secret = "AIzaSyDummySecretKey1234567890ABCDEFG"
+        with patch.dict(os.environ, {"SAFE_BROWSING_API_KEY": fake_secret}):
+            mock_post.side_effect = req_lib.exceptions.RequestException(
+                f"Failed calling https://safebrowsing.googleapis.com/v4/threatMatches:find?key={fake_secret}"
+            )
+            res = check_safe_browsing("http://example.com")
+            self.assertNotIn(fake_secret, res.get("error") or "")
+
 
 class TestCertificateTransparency(unittest.TestCase):
     @patch("requests.get")
@@ -321,6 +338,44 @@ class TestScanHistory(unittest.TestCase):
         cleared = clear_history(db_path=self.temp_db)
         self.assertEqual(cleared, 1)
         self.assertEqual(len(list_scans(db_path=self.temp_db)), 0)
+
+    def test_auto_save_and_clear_scans_json(self):
+        fd, temp_json = tempfile.mkstemp(suffix=".json")
+        os.close(fd)
+        sample = {
+            "input_url": "https://paypaal.com/login",
+            "parsed": {"original_url": "https://paypaal.com/login", "registered_domain": "paypaal.com", "hostname": "paypaal.com"},
+            "risk": {
+                "score": 65,
+                "verdict": "Medium Risk",
+                "reasons": ["Typosquatting detected: insertion typo of paypal"],
+                "notes": [],
+            },
+            "dns": {"A": ["203.0.113.10"]},
+            "typosquatting": {"is_typosquat": True, "matched_brand": "paypal"},
+        }
+        try:
+            sid = save_scan(sample, db_path=self.temp_db, json_path=temp_json)
+            self.assertGreater(sid, 0)
+            with open(temp_json, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            self.assertEqual(len(saved), 1)
+            self.assertEqual(saved[0]["id"], sid)
+            self.assertEqual(saved[0]["input_url"], "https://paypaal.com/login")
+            self.assertEqual(saved[0]["risk_score"], 65)
+            self.assertEqual(saved[0]["verdict"], "Medium Risk")
+            self.assertIn("Typosquat (paypal)", saved[0]["threats"])
+            self.assertEqual(saved[0]["reasons"], ["Typosquatting detected: insertion typo of paypal"])
+            self.assertEqual(saved[0]["results"]["typosquatting"]["matched_brand"], "paypal")
+
+            cleared = clear_history(db_path=self.temp_db, json_path=temp_json)
+            self.assertEqual(cleared, 1)
+            with open(temp_json, "r", encoding="utf-8") as f:
+                after_clear = json.load(f)
+            self.assertEqual(after_clear, [])
+        finally:
+            if os.path.exists(temp_json):
+                os.remove(temp_json)
 
 
 class TestThreatGraph(unittest.TestCase):

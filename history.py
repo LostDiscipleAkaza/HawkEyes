@@ -10,6 +10,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 DB_FILENAME = "scan_history.db"
+SCANS_JSON_FILENAME = "scans.json"
 
 
 def _get_db_path(custom_path: str = None) -> str:
@@ -18,6 +19,58 @@ def _get_db_path(custom_path: str = None) -> str:
     # Store next to this script by default
     base_dir = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base_dir, DB_FILENAME)
+
+
+def _get_scans_json_path(custom_json_path: str = None) -> str:
+    if custom_json_path:
+        return custom_json_path
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base_dir, SCANS_JSON_FILENAME)
+
+
+def sync_scans_json(db_path: str = None, json_path: str = None, limit: int = 1000) -> str:
+    """
+    Synchronizes recent scan records (summary + detailed findings) into scans.json
+    atomically so every scan is immediately available as structured JSON locally.
+    """
+    init_db(db_path)
+    path = _get_db_path(db_path)
+    target_json = _get_scans_json_path(json_path)
+
+    conn = sqlite3.connect(path, timeout=10.0)
+    try:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT id, created_at, input_url, final_url, domain, ip, risk_score, verdict, threats, raw_json
+            FROM scans
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        entries = []
+        for row in cursor.fetchall():
+            rec = dict(row)
+            raw_str = rec.pop("raw_json", "{}")
+            try:
+                full_data = json.loads(raw_str)
+            except Exception:
+                full_data = {}
+            risk_obj = full_data.get("risk", {})
+            rec["reasons"] = risk_obj.get("reasons", [])
+            rec["notes"] = risk_obj.get("notes", [])
+            rec["results"] = full_data
+            entries.append(rec)
+    finally:
+        conn.close()
+
+    tmp_path = f"{target_json}.tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(entries, f, indent=2, default=str)
+    os.replace(tmp_path, target_json)
+    return target_json
 
 
 def init_db(db_path: str = None):
@@ -117,9 +170,10 @@ def _summarize_threats(result: dict) -> str:
     return ", ".join(tags) if tags else "Clean"
 
 
-def save_scan(result: dict, db_path: str = None) -> int:
+def save_scan(result: dict, db_path: str = None, json_path: str = None) -> int:
     """
-    Saves a scan result into SQLite history. Returns the newly inserted scan ID.
+    Saves a scan result into SQLite history and automatically syncs scans.json.
+    Returns the newly inserted scan ID.
     """
     init_db(db_path)
     path = _get_db_path(db_path)
@@ -161,9 +215,15 @@ def save_scan(result: dict, db_path: str = None) -> int:
             (created_at, input_url, final_url, domain, ip, risk_score, verdict, threats, raw_json),
         )
         conn.commit()
-        return cursor.lastrowid
+        scan_id = cursor.lastrowid
     finally:
         conn.close()
+
+    # Auto-save to project scans.json when using default DB or when json_path is explicitly provided
+    if db_path is None or json_path is not None:
+        sync_scans_json(db_path=db_path, json_path=json_path)
+
+    return scan_id
 
 
 def list_scans(limit: int = 20, offset: int = 0, db_path: str = None) -> list:
@@ -237,12 +297,12 @@ def search_scans(query: str, limit: int = 20, db_path: str = None) -> list:
         conn.close()
 
 
-def clear_history(db_path: str = None) -> int:
-    """Clears all scan history. Returns count of deleted records."""
+def clear_history(db_path: str = None, json_path: str = None) -> int:
+    """Clears all scan history and resets scans.json when using default storage. Returns count of deleted records."""
     init_db(db_path)
     path = _get_db_path(db_path)
 
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=10.0)
     try:
         cursor = conn.cursor()
         cursor.execute("SELECT COUNT(*) FROM scans")
@@ -250,9 +310,13 @@ def clear_history(db_path: str = None) -> int:
         cursor.execute("DELETE FROM scans")
         cursor.execute("DELETE FROM sqlite_sequence WHERE name='scans'")
         conn.commit()
-        return count
     finally:
         conn.close()
+
+    if db_path is None or json_path is not None:
+        sync_scans_json(db_path=db_path, json_path=json_path)
+
+    return count
 
 
 def export_history(output_file: str, fmt: str = "json", db_path: str = None) -> int:

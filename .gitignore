@@ -1,7 +1,30 @@
+# Secrets & credentials
 .env
+.env.*
+!.env.example
+kaggle.json
+.kaggle/
+*.pem
+*.key
+
+# Python caches & virtual environments
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Local databases & SQLite WAL sidecars
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Scan exports, generated graphs & internal test/benchmark artifacts
 *.html
-datasets/
+scans.json
+scans.csv
+*history*.json
+*history*.csv
 benchmark_reports/
+datasets/

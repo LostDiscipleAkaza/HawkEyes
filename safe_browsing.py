@@ -12,6 +12,7 @@ Requires env var SAFE_BROWSING_API_KEY (or GOOGLE_SAFE_BROWSING_KEY).
 Can be acquired for free from the Google Cloud Console.
 """
 import os
+import re
 import requests
 
 try:
@@ -46,6 +47,8 @@ def _clean_error(e: Exception) -> str:
             return "Google Safe Browsing closed connection without responding"
     if isinstance(e, requests.exceptions.Timeout):
         return "Connection to Google Safe Browsing timed out"
+    msg = re.sub(r"([?&]key=)[^&\s\"']+", r"\1[REDACTED]", msg)
+    msg = re.sub(r"AIza[0-9A-Za-z\-_]{20,}", "[REDACTED]", msg)
     return msg
 
 
@@ -95,9 +98,12 @@ def check_safe_browsing(url: str, timeout: float = 6.0) -> dict:
 
     try:
         resp = requests.post(
-            f"{GSB_API_URL}?key={api_key}",
+            GSB_API_URL,
             json=payload,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "X-Goog-Api-Key": api_key,
+            },
             timeout=timeout,
         )
 

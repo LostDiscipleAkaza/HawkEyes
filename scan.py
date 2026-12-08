@@ -281,7 +281,7 @@ def run_interactive(args):
             print(f"\n  [+] Exported interactive visual threat graph to: {export_html}")
 
         if sid:
-            print(f"\n  [i] Scan result recorded to database as Scan #{sid}")
+            print(f"\n  [i] Scan result saved to database as Scan #{sid} and scans.json")
 
         print("\n  " + "─" * 68)
         try:

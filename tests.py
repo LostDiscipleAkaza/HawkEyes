@@ -26,7 +26,7 @@ from benchmark import (
 from dataset_loader import iter_dataset_records, normalize_label
 from pipeline import run_offline_pipeline
 
-from cert_transparency import check_certificate_transparency
+from cert_transparency import _CT_CACHE, check_certificate_transparency
 from history import (
     clear_history,
     export_history,
@@ -272,6 +272,9 @@ class TestSafeBrowsing(unittest.TestCase):
 
 
 class TestCertificateTransparency(unittest.TestCase):
+    def setUp(self):
+        _CT_CACHE.clear()
+
     @patch("requests.get")
     def test_ct_log_parsing(self, mock_get):
         mock_resp = MagicMock()
@@ -294,6 +297,28 @@ class TestCertificateTransparency(unittest.TestCase):
         self.assertEqual(res["total_certs"], 2)
         self.assertGreaterEqual(len(res["discovered_subdomains"]), 2)
         self.assertEqual(res["wildcard_count"], 1)
+
+    @patch("requests.get")
+    def test_ct_timeout_falls_back_to_certspotter(self, mock_get):
+        import requests as req_lib
+
+        cs_resp = MagicMock()
+        cs_resp.status_code = 200
+        cs_resp.json.return_value = [
+            {
+                "not_before": "2020-05-01T00:00:00Z",
+                "issuer": {"friendly_name": "Let's Encrypt", "name": "C=US, O=Let's Encrypt"},
+                "dns_names": ["sub.fallback-test.com", "*.fallback-test.com"],
+            }
+        ]
+        mock_get.side_effect = [req_lib.exceptions.Timeout("timed out"), cs_resp]
+
+        res = check_certificate_transparency("fallback-test.com")
+        self.assertIsNone(res["error"])
+        self.assertEqual(res["source"], "certspotter")
+        self.assertEqual(res["total_certs"], 1)
+        self.assertIn("sub.fallback-test.com", res["discovered_subdomains"])
+        self.assertIn("Let's Encrypt", res["unique_issuers"])
 
 
 class TestScanHistory(unittest.TestCase):
